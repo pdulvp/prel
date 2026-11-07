@@ -790,7 +790,7 @@ Those events are declared one at a time, like any pbus event:
 ```bash
 sudo pbus register-event prel.release.artifact.deb.published \
      -d "A .deb of a prel release has been published" \
-     --payload-pattern '^\{"version": "[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?", "repository": "[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"\}$' \
+     --payload-pattern '^\{"version": "[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?", "tag": "(-[0-9A-Za-z.-]+)?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?", "repository": "[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"\}$' \
      --save
 ```
 
@@ -946,7 +946,7 @@ registers against an event name and the daemon launches it when that event is
 emitted. `prel release` emits `prel.release.published` as its
 [last step](#announcing-the-release-on-pbus), with a JSON payload naming the
 version, and one `prel.release.artifact.<ext>.published` event per uploaded
-artifact, its payload naming the version and the GitHub repository.
+artifact, its payload naming the version, the git tag and the GitHub repository.
 An event has to be declared before anything may emit it, and declaring one
 writes `/etc/pbus` - hence the `sudo`, and hence a command of prel's own rather
 than a line in the README to copy.

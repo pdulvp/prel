@@ -82,19 +82,19 @@ _rel_pbus_event_known() {
 	pbus show-event "${1:-$(_rel_pbus_event)}" >/dev/null 2>&1
 }
 
-# The payload the event carries: a JSON object naming the version. The version
+# The payload the event carries: a JSON object naming the version and tag. The version
 # pattern lets no character through that a JSON string would have to escape,
 # so a printf builds it safely - no jq needed on the emitting side.
 _rel_pbus_payload() {
 	printf '{"version": "%s"}\n' "$1"
 }
 
-# The payload of a per-artifact event: the version, and the GitHub repository
+# The payload of a per-artifact event: the version, tag, and the GitHub repository
 # the artifact was published on. Both shapes keep to characters a JSON string
 # does not have to escape - the version by its pattern, owner/repo by the
 # check in _rel_github_repo - so a printf builds it safely too.
 _rel_pbus_artifact_payload() {
-	printf '{"version": "%s", "repository": "%s"}\n' "$1" "$2"
+	printf '{"version": "%s", "tag": "%s", "repository": "%s"}\n' "$1" "$2" "$3"
 }
 
 # The event one published artifact raises: <prefix>.<extension>.published -
@@ -149,10 +149,10 @@ _rel_pbus_emit() {
 # One event per artifact that went up, named after its extension, its payload
 # the version and the repository the release was published on.
 _rel_pbus_emit_artifact() {
-	local version="$1" repo="$2" asset="$3" event
+	local version="$1" tag="$2" repo="$3" asset="$4" event
 	event=$(_rel_pbus_artifact_event "$asset")
 	[ -n "$event" ] || return 0
-	_rel_pbus_send "$event" "$(_rel_pbus_artifact_payload "$version" "$repo")" \
+	_rel_pbus_send "$event" "$(_rel_pbus_artifact_payload "$version" "$tag" "$repo")" \
 		"$asset is published on $repo at $version; it is the pbus event that did not go out"
 }
 
@@ -1107,7 +1107,7 @@ EOF
 				[ -n "$event" ] || continue
 				[ -n "${seen[$event]:-}" ] && continue
 				seen[$event]=1
-				[ -n "$repo" ] && echo "pbus:         emit $event, payload $(_rel_pbus_artifact_payload "$version" "$repo")"
+				[ -n "$repo" ] && echo "pbus:         emit $event, payload $(_rel_pbus_artifact_payload "$version" "$tag" "$repo")"
 			done
 		fi
 	fi
@@ -1347,7 +1347,7 @@ EOF
 				[ -n "$event" ] || continue
 				[ -n "${emitted[$event]:-}" ] && continue
 				emitted[$event]=1
-				[ -n "$repo" ] && _rel_pbus_emit_artifact "$version" "$repo" "$asset"
+				[ -n "$repo" ] && _rel_pbus_emit_artifact "$version" "$tag" "$repo" "$asset"
 			done
 		fi
 	fi
