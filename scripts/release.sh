@@ -59,7 +59,9 @@ _rel_artifacts() {
 # A release that really went out is a moment other machinery waits for - a site
 # rebuild, a notification - and none of it is a release's work to wait for in
 # return. pbus is the dispatcher that owns that: an event is emitted here and
-# the daemon starts whatever registered against it.
+# the daemon starts whatever registered against it. The payload is a JSON
+# object naming the version, {"version": "0.2.8"}, so a listener reads one
+# field of it with jq rather than parsing the whole string.
 #
 # The name belongs to init-pbus.sh, where 'sudo prel init-pbus register'
 # declares the event; the default is repeated so that release.sh run on its own
@@ -72,35 +74,86 @@ _rel_pbus_available() {
 	command -v pbus >/dev/null 2>&1
 }
 
-# Whether this machine knows the event: 'pbus show-event' exits non-zero on one
+# Whether this machine knows an event: 'pbus show-event' exits non-zero on one
 # it has never been told about. Asked before anything is emitted, so a machine
 # that has pbus and no event declared is as quiet as one with no pbus at all.
+# The event defaults to the release one; artifact events pass their own name.
 _rel_pbus_event_known() {
-	pbus show-event "$(_rel_pbus_event)" >/dev/null 2>&1
+	pbus show-event "${1:-$(_rel_pbus_event)}" >/dev/null 2>&1
 }
 
-# The last step of a published release, and the only one that cannot fail it:
-# by the time this runs the tag is pushed and the release is out, so a daemon
-# that is not running or a key that cannot be found is a warning naming the
-# emission to repeat by hand. It returns 0 whatever happens.
-_rel_pbus_emit() {
-	local version="$1" event out
-	event=$(_rel_pbus_event)
+# The payload the event carries: a JSON object naming the version. The version
+# pattern lets no character through that a JSON string would have to escape,
+# so a printf builds it safely - no jq needed on the emitting side.
+_rel_pbus_payload() {
+	printf '{"version": "%s"}\n' "$1"
+}
+
+# The payload of a per-artifact event: the version, and the GitHub repository
+# the artifact was published on. Both shapes keep to characters a JSON string
+# does not have to escape - the version by its pattern, owner/repo by the
+# check in _rel_github_repo - so a printf builds it safely too.
+_rel_pbus_artifact_payload() {
+	printf '{"version": "%s", "repository": "%s"}\n' "$1" "$2"
+}
+
+# The event one published artifact raises: <prefix>.<extension>.published -
+# prel.release.artifact.deb.published for build/prel_0.2.13_all.deb. The
+# extension is what follows the last dot of the file name, lowercased and cut
+# to what a pbus event name allows. A file with no extension, or one that
+# cannot make a valid event name, raises nothing: printed empty, return 0.
+_rel_pbus_artifact_event() {
+	local asset="$1" base ext event
+	base=${asset##*/}
+	ext=${base##*.}
+	# No dot at all, or a purely numeric tail as in myapp-1.0: that is a
+	# version in the name, not an extension, and there is no event to make.
+	[ "$base" = "$ext" ] && return 0
+	[[ $ext =~ ^[0-9]+$ ]] && return 0
+	ext=$(printf '%s' "$ext" | tr '[:upper:]' '[:lower:]' | sed -e 's/[^a-z0-9._:-]/-/g')
+	event="${_PREL_PBUS_ARTIFACT_EVENT:-prel.release.artifact}.$ext.published"
+	[[ $event =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$ ]] || return 0
+	printf '%s\n' "$event"
+}
+
+# The one place pbus is talked to. Warn-only by the time it runs - the release
+# is out, so a daemon that is not running or a key that cannot be found is a
+# warning naming the emission to repeat by hand. It returns 0 whatever happens.
+_rel_pbus_send() {
+	local event="$1" payload="$2" warning="$3" out
 
 	_rel_pbus_available || return 0
-	_rel_pbus_event_known || return 0
+	_rel_pbus_event_known "$event" || return 0
 
-	if out=$(pbus emit "$event" --payload "$version" 2>&1); then
+	if out=$(pbus emit "$event" --payload "$payload" 2>&1); then
 		printf '%s\n' "$out" | sed -e 's/^/pbus: /'
 		return 0
 	fi
 
 	echo "" >&2
-	echo "Warning: $version is released; it is the pbus event that did not go out" >&2
+	echo "Warning: $warning" >&2
 	printf '%s\n' "$out" | sed -e 's/^/         /' >&2
 	echo "         emit it again with:" >&2
-	echo "           pbus emit $event --payload $version" >&2
+	echo "           pbus emit $event --payload '$payload'" >&2
 	return 0
+}
+
+# The last step of a published release: the event saying the release itself is
+# out, with the version as its payload.
+_rel_pbus_emit() {
+	local version="$1"
+	_rel_pbus_send "$(_rel_pbus_event)" "$(_rel_pbus_payload "$version")" \
+		"$version is released; it is the pbus event that did not go out"
+}
+
+# One event per artifact that went up, named after its extension, its payload
+# the version and the repository the release was published on.
+_rel_pbus_emit_artifact() {
+	local version="$1" repo="$2" asset="$3" event
+	event=$(_rel_pbus_artifact_event "$asset")
+	[ -n "$event" ] || return 0
+	_rel_pbus_send "$event" "$(_rel_pbus_artifact_payload "$version" "$repo")" \
+		"$asset is published on $repo at $version; it is the pbus event that did not go out"
 }
 
 # Fill in the placeholders an artifacts pattern may carry: ${version} is
@@ -222,6 +275,37 @@ _rel_is_github() {
 		*github.com*) return 0 ;;
 		*) return 1 ;;
 	esac
+}
+
+# The owner/repo of the github.com remote, the shape gh --repo wants, read out
+# of its push URL - git@github.com:owner/repo.git as well as
+# https://github.com/owner/repo.git or ssh://git@github.com/owner/repo.git.
+# Non-zero off github.com, or where the URL does not give two clean names.
+_rel_github_repo() {
+	local url owner repo
+	url=$(git remote get-url --push "$(_rel_remote)") || return 1
+	case "$url" in *github.com*) ;; *) return 1 ;; esac
+	url=${url%.git}
+	if [[ $url == *://* ]]; then
+		url=${url#*://}
+		url=${url#*@}
+		url=${url#*github.com}
+		case "$url" in
+			:*) url=${url#:}; case "$url" in [0-9]*/*) url=${url#*/} ;; esac ;;
+			/*) url=${url#/} ;;
+			*) return 1 ;;
+		esac
+	else
+		url=${url#*@}
+		case "$url" in *github.com:*) url=${url#*github.com:} ;; *) return 1 ;; esac
+	fi
+	case "$url" in */*) ;; *) return 1 ;; esac
+	owner=${url%%/*}
+	repo=${url#*/}
+	repo=${repo%%/*}
+	[ -n "$owner" ] && [ -n "$repo" ] || return 1
+	[[ $owner =~ ^[A-Za-z0-9_.-]+$ && $repo =~ ^[A-Za-z0-9_.-]+$ ]] || return 1
+	printf '%s/%s\n' "$owner" "$repo"
 }
 
 # Whether there is a terminal to ask on. The device node can be there with
@@ -678,9 +762,9 @@ Description:
        release out of draft now that it has them
     8. put the issues these commits fixed on a milestone named after the tag,
        creating it if it is not there, and close them and it
-    9. emit the pbus event $(_rel_pbus_event), its payload the version, so
-       that whatever waits on a release starts without the release waiting
-       for it
+    9. emit the pbus event $(_rel_pbus_event), its payload a JSON object
+       naming the version, as in {"version": "x.y.z"}, so that whatever
+       waits on a release starts without the release waiting for it
 
   The version can be worked out rather than given. major, minor and micro are
   the three ways a version moves, and the version file is what they move: with
@@ -742,11 +826,13 @@ Description:
 
   Step 9 is pbus's, and happens only where pbus is installed and the event
   declared - 'sudo prel init-pbus register' is what declares it, once per
-  machine. It is the last step for a reason: the release is already out, so
-  nothing here can fail one. pbus absent or the event undeclared is silence,
-  and a refused or unacknowledged emission is a warning naming the 'pbus emit'
-  to repeat. Nothing is emitted for a --draft or under --no-release: neither
-  has published anything to announce.
+  machine. Each artifact that goes up raises its own event as well,
+  prel.release.artifact.<ext>.published, one per extension, declared the same
+  way one event at a time. It is the last step for a reason: the release is
+  already out, so nothing here can fail one. pbus absent or the event
+  undeclared is silence, and a refused or unacknowledged emission is a
+  warning naming the 'pbus emit' to repeat. Nothing is emitted for a --draft
+  or under --no-release: neither has published anything to announce.
 
   Nothing is touched before every precondition is checked: a VERSION file to
   move, a three-number version, a branch rather than a detached HEAD, a tag
@@ -1008,7 +1094,21 @@ EOF
 			echo "pbus:         nothing, $(_rel_pbus_event) is not declared here"
 			echo "              declare it with 'sudo prel init-pbus register'"
 		else
-			echo "pbus:         emit $(_rel_pbus_event), payload $version"
+			echo "pbus:         emit $(_rel_pbus_event), payload $(_rel_pbus_payload "$version")"
+		fi
+		# One line per artifact extension, from the patterns as written: the
+		# files themselves are only known after the build.
+		if [ "$publish" = "1" ] && [ "$draft" != "1" ] && [ "$assets" = "1" ]; then
+			local pattern event repo
+			local -A seen=()
+			repo=$(_rel_github_repo) || repo=""
+			for pattern in "${patterns[@]}"; do
+				event=$(_rel_pbus_artifact_event "$pattern")
+				[ -n "$event" ] || continue
+				[ -n "${seen[$event]:-}" ] && continue
+				seen[$event]=1
+				[ -n "$repo" ] && echo "pbus:         emit $event, payload $(_rel_pbus_artifact_payload "$version" "$repo")"
+			done
 		fi
 	fi
 	if [ "$current" = "$version" ]; then
@@ -1232,7 +1332,25 @@ EOF
 	printf '%s\n' "$url" | sed -n 's#.*\(https://[^ ]*\).*#              \1#p' | tail -1
 
 	# A draft announces nothing: it has not shipped.
-	[ "$draft" = "1" ] || _rel_pbus_emit "$version"
+	if [ "$draft" != "1" ]; then
+		_rel_pbus_emit "$version"
+		# One event per extension among the artifacts that went up, the payload
+		# naming the repository the release was published on. publish=1 has
+		# already ruled out a non-github remote, so the repo cannot be empty
+		# here; the guard is for the report path, which runs earlier.
+		if [ "$assets" = "1" ]; then
+			local repo asset event
+			local -A emitted=()
+			repo=$(_rel_github_repo) || repo=""
+			for asset in "${_REL_ASSETS[@]}"; do
+				event=$(_rel_pbus_artifact_event "$asset")
+				[ -n "$event" ] || continue
+				[ -n "${emitted[$event]:-}" ] && continue
+				emitted[$event]=1
+				[ -n "$repo" ] && _rel_pbus_emit_artifact "$version" "$repo" "$asset"
+			done
+		fi
+	fi
 
 	return 0
 }

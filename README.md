@@ -567,8 +567,9 @@ public. Nine steps, stopping at the first that fails:
    now that it has them
 8. put the issues these commits fixed on a milestone named after the tag, and
    close them and it
-9. emit the pbus event `prel.release.published`, its payload the version, so
-   whatever waits on a release starts without the release waiting for it
+9. emit the pbus event `prel.release.published`, its payload a JSON object
+   naming the version (`{"version": "1.0.1"}`), so whatever waits on a release
+   starts without the release waiting for it
 
 #### The version, or the word for it
 
@@ -776,9 +777,22 @@ out:
 pbus: Event "prel.release.published" accepted (id 7287118827db1d69), 2 listener(s) triggered.
 ```
 
-The payload is the version and nothing else - `1.0.1`, not `v1.0.1`. The event
-is declared once per machine, by `sudo prel init-pbus register`, which is also
-where the listeners are documented.
+The payload is a JSON object and nothing else - `{"version": "1.0.1"}`, not
+`1.0.1` and not `v1.0.1`. The event is declared once per machine, by `sudo
+prel init-pbus register`, which is also where the listeners are documented.
+
+Each artifact the release uploads raises its own event as well,
+`prel.release.artifact.<ext>.published` - `prel.release.artifact.deb.published`
+for a `.deb` - with a payload naming the version and the GitHub repository the
+release was published on: `{"version": "1.0.1", "repository": "owner/repo"}`.
+Those events are declared one at a time, like any pbus event:
+
+```bash
+sudo pbus register-event prel.release.artifact.deb.published \
+     -d "A .deb of a prel release has been published" \
+     --payload-pattern '^\{"version": "[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?", "repository": "[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"\}$' \
+     --save
+```
 
 Nothing about this can cost a release. The emit is the last step for the same
 reason the milestone is: by then the tag is pushed and the release is
@@ -792,7 +806,7 @@ key that cannot be found or a payload the event refuses is a warning naming the
 Warning: 1.0.1 is released; it is the pbus event that did not go out
          pbus: the bus does not exist (/run/pbus/bus): is pbusd running?
          emit it again with:
-           pbus emit prel.release.published --payload 1.0.1
+           pbus emit prel.release.published --payload '{"version": "1.0.1"}'
 ```
 
 Nothing is emitted for a `--draft` or under `--no-release`: neither has
@@ -930,14 +944,17 @@ prel init-pbus status           # What a release here would emit, and to whom
 [pbus](https://github.com/pdulvp/pbus-events) is an event dispatcher: a command
 registers against an event name and the daemon launches it when that event is
 emitted. `prel release` emits `prel.release.published` as its
-[last step](#announcing-the-release-on-pbus), with the version as the payload.
+[last step](#announcing-the-release-on-pbus), with a JSON payload naming the
+version, and one `prel.release.artifact.<ext>.published` event per uploaded
+artifact, its payload naming the version and the GitHub repository.
 An event has to be declared before anything may emit it, and declaring one
 writes `/etc/pbus` - hence the `sudo`, and hence a command of prel's own rather
 than a line in the README to copy.
 
 `register` declares the event with a description and a payload pattern of the
-shape a version has, so a listener may read `"$PBUS_PAYLOAD"` as a version: the
-daemon refuses anything else before a single listener starts. There is no
+JSON shape the payload has, so a listener may read the version out of
+`"$PBUS_PAYLOAD"` with `jq -r .version`: the daemon refuses anything else
+before a single listener starts. There is no
 shortcut named `pbus` for this command, by the way - `prel.sh` sources every
 script into one shell, and a function of that name would shadow the pbus binary
 the release emits through.
@@ -959,7 +976,7 @@ hands a copy to the account that called `sudo`, because that account - not root
 $ sudo prel init-pbus register
 Declared pbus event: prel.release.published
   description:     A prel release has been published
-  payload pattern: ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$
+  payload pattern: ^\{"version": "[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?"\}$
   key:             /etc/pbus/keys/prel.release.published (root)
   key:             /home/alice/.config/pbus/keys/prel.release.published (alice)
 ```
@@ -969,7 +986,7 @@ listens is a local decision:
 
 ```bash
 sudo pbus register-listener prel.release.published --id notify \
-     -u root 'pbus-notify -u alice "prel $PBUS_PAYLOAD published"'
+     -u root 'pbus-notify -u alice "prel $(jq -r .version) published"'
 ```
 
 `status` needs no privileges and answers what a release from here would do:

@@ -10,13 +10,21 @@
 # shell, so a function named pbus would shadow the pbus binary for the rest of
 # that shell - including the 'pbus emit' a release ends on.
 
-# The event, and the shape of the payload it carries. The payload is the
-# version being released, which is why the pattern is the one _rel_is_version
-# accepts: the daemon then refuses anything else before a listener is started,
-# and a listener can use "$PBUS_PAYLOAD" as a version without checking it.
+# The event, and the shape of the payload it carries. The payload is a JSON
+# object naming the version being released - {"version": "0.2.7"} - which is
+# why the pattern matches that shape: the daemon then refuses anything else
+# before a listener is started, and a listener can read the version out of
+# "$PBUS_PAYLOAD" with 'jq -r .version' without checking anything.
 _PREL_PBUS_EVENT="prel.release.published"
-_PREL_PBUS_PATTERN='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+_PREL_PBUS_PATTERN='^\{"version": "[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?"\}$'
 _PREL_PBUS_DESC="A prel release has been published"
+
+# The prefix of the per-artifact events a release also raises, one per
+# extension among the artifacts it uploads: prel.release.artifact.deb.published
+# for a .deb. Their payload names the version and the GitHub repository the
+# release was published on; the pattern matches that shape.
+_PREL_PBUS_ARTIFACT_EVENT="prel.release.artifact"
+_PREL_PBUS_ARTIFACT_PATTERN='^\{"version": "[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?", "repository": "[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"\}$'
 
 # Where pbus keeps its configuration, and the keyring of whoever is asking -
 # the same two answers the pbus CLI gives itself, so what is reported here is
@@ -135,9 +143,9 @@ Usage:
 Description:
   pbus is an event dispatcher: a command registers against an event name and
   the daemon launches it when that event is emitted. 'prel release' emits
-  $_PREL_PBUS_EVENT once a release is really out, with the version
-  as the payload, so that a site rebuild or a notification happens without the
-  release waiting for it.
+  $_PREL_PBUS_EVENT once a release is really out, with a JSON payload
+  naming the version, so that a site rebuild or a notification happens
+  without the release waiting for it.
 
   register declares the event, keeps the key in root's keyring and hands a
   copy to the account that called sudo - that account is the one that runs
@@ -155,16 +163,26 @@ Description:
     sudo pbus register-listener $_PREL_PBUS_EVENT --id notify \\
          -u root 'pbus-notify -u \$USER "prel \$PBUS_PAYLOAD published"'
 
+  Each artifact a release uploads raises its own event as well,
+  $_PREL_PBUS_ARTIFACT_EVENT.<ext>.published - prel.release.artifact.deb.published
+  for a .deb - declared one at a time like any event, with the payload
+  pattern of that shape:
+
+    sudo pbus register-event $_PREL_PBUS_ARTIFACT_EVENT.deb.published \\
+         -d "A .deb of a prel release has been published" \\
+         --payload-pattern "$_PREL_PBUS_ARTIFACT_PATTERN" --save
+
   Nothing about pbus can stop a release. The emit is the last step, after the
   release is published: pbus missing or the event undeclared is silence, and a
   daemon that is not running or a key that cannot be found is a warning naming
   the 'pbus emit' to run by hand. That is also why the package recommends pbus
   rather than depending on it.
 
-  The event carries the version and nothing else - 0.2.7, not v0.2.7 - and it
-  is declared with a payload pattern of that shape, so a listener may read
-  "\$PBUS_PAYLOAD" as a version: the daemon refuses anything else before the
-  listener starts.
+  The event carries a JSON object and nothing else - {"version": "0.2.7"}, not
+  0.2.7 and not v0.2.7 - and it is declared with a payload pattern of that
+  shape, so a listener may read the version out of "\$PBUS_PAYLOAD" with
+  'jq -r .version' (the payload is also on the listener's standard input):
+  the daemon refuses anything else before the listener starts.
 EOF
 		return 0
 	fi
@@ -186,14 +204,21 @@ EOF
 				echo "  sudo pbus rotate-key $_PREL_PBUS_EVENT --save"
 
 				# An event declared by hand, or by an older prel, may carry no
-				# payload pattern. Worth saying, since the pattern is what
-				# lets a listener read "$PBUS_PAYLOAD" as a version.
+				# payload pattern, or one of the old shape. Worth saying either
+				# way: the pattern is what lets a listener read the version out
+				# of "$PBUS_PAYLOAD" with jq.
 				local pattern event_file
 				pattern=$(_ipb_event_pattern)
 				if [ -z "$pattern" ]; then
 					event_file=$(_ipb_event_file)
 					echo ""
 					echo "It declares no payload pattern, so the daemon accepts any payload."
+				elif [ "$pattern" != "$_PREL_PBUS_PATTERN" ]; then
+					event_file=$(_ipb_event_file)
+					echo ""
+					echo "It declares another payload pattern, so it refuses the JSON payload"
+					echo "a release now emits. Set payload_pattern in $event_file to:"
+					echo "  $_PREL_PBUS_PATTERN"
 				fi
 				return 0
 			fi
@@ -308,10 +333,14 @@ EOF
 			local pattern
 			pattern=$(_ipb_event_pattern)
 			if [ -n "$pattern" ]; then
-				echo "payload: the version being released, as in 0.2.7"
+				echo "payload: a JSON object naming the version, as in {\"version\": \"0.2.7\"}"
 				echo "         the event declares the pattern $pattern"
+				if [ "$pattern" != "$_PREL_PBUS_PATTERN" ]; then
+					echo "         which refuses the JSON payload a release emits; it should be"
+					echo "           $_PREL_PBUS_PATTERN"
+				fi
 			else
-				echo "payload: the version being released, as in 0.2.7"
+				echo "payload: a JSON object naming the version, as in {\"version\": \"0.2.7\"}"
 				echo "         the event declares no pattern, so it accepts any payload"
 				echo "         ('sudo prel init-pbus register' says how to add one)"
 			fi
