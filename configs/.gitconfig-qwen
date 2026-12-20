@@ -1,0 +1,13 @@
+# Attribution for commits written with Qwen Coder. The author stays whoever is
+# committing; it is the committer and the trailer that are set here, so that
+# what the history says about how it was written holds for the commits still
+# to come.
+[include]
+	path = ../configs/.gitconfig-base
+
+[committer]
+	name = Qwen-Coder
+	email = qwen-coder@alibabacloud.com
+
+[commit]
+	coauthor = Qwen-Coder <qwen-coder@alibabacloud.com>

@@ -2,9 +2,9 @@
 # switch-author.sh - Switch commit author mode
 #
 # Can be run directly or sourced from prel.sh
-# Usage: prel switch-author [usage|default|claude|mistral]
-#        OR: ./scripts/switch-author.sh [usage|default|claude|mistral]
-# Shortcut: prel sa [usage|default|claude|mistral]
+# Usage: prel switch-author [usage|default|claude|mistral|qwen|deepseek]
+#        OR: ./scripts/switch-author.sh [usage|default|claude|mistral|qwen|deepseek]
+# Shortcut: prel sa [usage|default|claude|mistral|qwen|deepseek]
 
 # Shortcut function - sa is an alias for switch_author
 sa() {
@@ -33,6 +33,8 @@ Usage:
   prel switch-author default  Use default (no co-author)
   prel switch-author claude   Use Claude mode
   prel switch-author mistral  Use Mistral AI mode
+  prel switch-author qwen     Use Qwen Coder mode
+  prel switch-author deepseek Use DeepSeek mode
 
 Description:
   Switches the commit author and co-author settings for the current repository.
@@ -72,7 +74,7 @@ EOF
 			git config --local --unset-all include.path 2>/dev/null || true
 			echo "Switched to default mode"
 			;;
-		claude|mistral)
+		claude|mistral|qwen|deepseek)
 			local configs_dir="$PREL_DIR/configs"
 			
 			# Check if the mode file exists in prel configs

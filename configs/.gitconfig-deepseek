@@ -1,0 +1,13 @@
+# Attribution for commits written with DeepSeek. The author stays whoever is
+# committing; it is the committer and the trailer that are set here, so that
+# what the history says about how it was written holds for the commits still
+# to come.
+[include]
+	path = ../configs/.gitconfig-base
+
+[committer]
+	name = DeepSeek
+	email = noreply@deepseek.com
+
+[commit]
+	coauthor = DeepSeek <noreply@deepseek.com>

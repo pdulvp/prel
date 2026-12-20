@@ -186,10 +186,14 @@ prel switch-author          # Show current mode
 prel switch-author default  # Use default (no co-author)
 prel switch-author claude   # Use Claude mode
 prel switch-author mistral  # Use Mistral Vibe mode
+prel switch-author qwen     # Use Qwen Coder mode
+prel switch-author deepseek # Use DeepSeek mode
 
 # Shortcut:
 prel sa claude
 prel sa mistral
+prel sa qwen
+prel sa deepseek
 prel sa default
 ```
 
@@ -1085,6 +1089,8 @@ anyway.
 
 - `configs/.gitconfig-claude` - Claude mode attribution
 - `configs/.gitconfig-mistral` - Mistral Vibe mode attribution
+- `configs/.gitconfig-qwen` - Qwen Coder mode attribution
+- `configs/.gitconfig-deepseek` - DeepSeek mode attribution
 - `configs/.gitconfig-base` - Base configuration
 - `.githooks/prepare-commit-msg` - Files the completed plans as an issue, then
   adds the Co-Authored-By trailer
