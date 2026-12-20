@@ -881,7 +881,8 @@ Shipped today:
   `prel issue-from-plans` turns into a GitHub issue and a commit subject.
 
 ### prel init-memory (or **memory**)
-Share prel's agent memories with a repository - Claude Code and Mistral Vibe.
+Share prel's agent memories with a repository - Claude Code, Mistral Vibe and
+OpenCode.
 
 ```bash
 prel init-memory usage         # Show help
@@ -920,6 +921,15 @@ resolve into the prel tree, which sits outside a consumer project's workspace:
 where the `.deb` is installed that is `/usr/share/prel`, so add
 `/usr/share/prel/memory` (or the clone's `memory/`) to
 `~/.vibe/trusted_folders.toml` for Vibe to read them from another project.
+
+OpenCode is served the same way, under its own config dir -
+`$OPENCODE_CONFIG_DIR` when it is set, `$XDG_CONFIG_HOME/opencode` otherwise,
+`~/.config/opencode` by default. It gets the same per-project memory directory
+there, at `$OPENCODE_CONFIG_DIR/projects/<the same dash-slug>/memory`, and a
+loader block in its user-level `AGENTS.md`, which every OpenCode session loads
+at startup, in every project. No trusted-folder setting is needed: OpenCode
+reads a path outside the project by default, and asks only where a
+`permissions` rule says to.
 
 Shipped today:
 
@@ -1083,9 +1093,10 @@ anyway.
 - `.githooks/post-commit` - Stamps the filed plans and consumes their sum-up
 - `skills/plan-summary/SKILL.md` - The format of `docs/plans/sumup.md`
 - `memory/*.md` - agent memories shared across repositories: linked into each
-  project's Claude memory directory and Vibe memory directory
-  (`~/.vibe/projects/<slug>/memory`), with the `INDEX.md` lines spliced into
-  each `MEMORY.md` and a loader block in `~/.vibe/AGENTS.md`
+  project's Claude, Vibe and OpenCode memory directories
+  (`~/.vibe/projects/<slug>/memory`, `~/.config/opencode/projects/<slug>/memory`),
+  with the `INDEX.md` lines spliced into each `MEMORY.md` and a loader block in
+  `~/.vibe/AGENTS.md` and `~/.config/opencode/AGENTS.md`
 
 Read from the repository being worked on, not from prel:
 
@@ -1115,9 +1126,10 @@ repository that registered prel, including those that want none of this.
 
 `prel init-skills register` and `prel init-memory register` work the same way
 for the agent skills and the shared memories: links in `~/.claude/skills` and in
-each project's memory directories (`~/.claude/projects/<slug>/memory` and
-`~/.vibe/projects/<slug>/memory`) rather than a copy per project, so the prel
-checkout stays the single place they are edited.
+each project's memory directories (`~/.claude/projects/<slug>/memory`,
+`~/.vibe/projects/<slug>/memory` and `~/.config/opencode/projects/<slug>/memory`)
+rather than a copy per project, so the prel checkout stays the single place they
+are edited.
 
 Those three registrations are independent, and the issue filing needs all of
 them, so `prel init` runs them together and `prel init status` reports them

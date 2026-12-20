@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# init-memory.sh - Share prel's agent memories with a repository (Claude Code and Mistral Vibe)
+# init-memory.sh - Share prel's agent memories with a repository (Claude Code, Mistral Vibe and OpenCode)
 #
 # Can be run directly or sourced from prel.sh
 # Usage: prel init-memory [usage|register|unregister|status]
@@ -40,27 +40,49 @@ _vibe_project_memory_dir() {
 _vibe_loader_begin="<!-- prel:vibe-memory -->"
 _vibe_loader_end="<!-- /prel:vibe-memory -->"
 
-# Splice the standing "load this project's memories" instruction into the
-# user-level AGENTS.md, between the markers prel owns, leaving the rest of the
-# file alone. keep=0 drops the block (unregister).
-_vibe_write_loader() {
-	local vibe_cfg="$1" keep="$2"
-	local agents_md="$vibe_cfg/AGENTS.md" tmp
+# OpenCode keeps no per-project memory directory either. Its user-level
+# AGENTS.md is what every session loads at startup, in every project, and it
+# reads it from the config directory: $OPENCODE_CONFIG_DIR when that is set,
+# $XDG_CONFIG_HOME/opencode otherwise, ~/.config/opencode by default. The
+# memories go at the same dash-slug Claude Code uses, under that directory.
+_opencode_config_dir() {
+	printf '%s\n' "${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}"
+}
+
+_opencode_project_memory_dir() {
+	local root="$1" slug
+	slug=$(printf '%s' "$root" | tr '/' '-')
+	printf '%s/projects/%s/memory\n' "$(_opencode_config_dir)" "$slug"
+}
+
+_opencode_loader_begin="<!-- prel:opencode-memory -->"
+_opencode_loader_end="<!-- /prel:opencode-memory -->"
+
+# Splice the standing "load this project's memories" instruction into an
+# agent's user-level AGENTS.md, between the markers prel owns, leaving the rest
+# of the file alone. keep=0 drops the block (unregister). Both Vibe and
+# OpenCode are served by this: same text, their own markers, their own config
+# directory.
+_write_loader() {
+	local agents_md="$1" begin="$2" end="$3" keep="$4" memory_root="$5"
+	local tmp
 	tmp=$(mktemp) || return 1
 	if [ -f "$agents_md" ]; then
-		sed -e "\%$_vibe_loader_begin%,\%$_vibe_loader_end%d" "$agents_md" > "$tmp" \
+		sed -e "\%$begin%,\%$end%d" "$agents_md" > "$tmp" \
 			|| { rm -f "$tmp"; return 1; }
 	fi
 	if [ "$keep" = "1" ]; then
+		mkdir -p "$(dirname "$agents_md")" \
+			|| { rm -f "$tmp"; return 1; }
 		[ -s "$tmp" ] && printf '\n' >> "$tmp"
-		printf '%s\n' "$_vibe_loader_begin" >> "$tmp"
+		printf '%s\n' "$begin" >> "$tmp"
 		cat >> "$tmp" <<EOF
 At the start of every session, turn this repository's root path into a slug
-(every "/" becomes "-") and, if "$vibe_cfg/projects/<slug>/memory/MEMORY.md" exists,
+(every "/" becomes "-") and, if "$memory_root/projects/<slug>/memory/MEMORY.md" exists,
 read it and every memory file it links, and apply them as standing
 instructions for the whole session.
 EOF
-		printf '%s\n' "$_vibe_loader_end" >> "$tmp"
+		printf '%s\n' "$end" >> "$tmp"
 	fi
 	if [ -s "$tmp" ]; then
 		mv "$tmp" "$agents_md"
@@ -225,12 +247,22 @@ _mem_status_dir() {
 	fi
 }
 
+# Report whether an agent's user-level AGENTS.md carries prel's loader block.
+_mem_status_loader() {
+	local agents_md="$1/AGENTS.md" begin="$2"
+	if [ -f "$agents_md" ] && grep -qF "$begin" "$agents_md"; then
+		echo "  AGENTS.md: carries prel's loader block"
+	else
+		echo "  AGENTS.md: no prel loader block"
+	fi
+}
+
 init_memory() {
 	local action="${1-usage}"
 
 	if [ "$action" = "usage" ]; then
 		cat <<EOF
-init-memory - Share prel's agent memories with a repository (Claude Code and Mistral Vibe)
+init-memory - Share prel's agent memories with a repository (Claude Code, Mistral Vibe and OpenCode)
 
 Usage:
   prel init-memory usage           Show this help
@@ -257,6 +289,13 @@ Description:
   the user-level ~/.vibe/AGENTS.md, which is what Vibe loads at the start of
   every session; the block tells the session to read the project's
   MEMORY.md and every memory file it links.
+
+  OpenCode is served the same way, under its own config dir -
+  \$OPENCODE_CONFIG_DIR when set, \$XDG_CONFIG_HOME/opencode otherwise,
+  ~/.config/opencode by default. It gets the same per-project memory
+  directory there and a loader block in its user-level AGENTS.md, which is
+  what every OpenCode session loads at startup. No trusted-folder setting is
+  needed there, unlike for Vibe.
 
   Memories that belong to one repository alone - its build, its stack - stay
   where they are: MEMORY.md keeps its own lines, prel only ever rewrites its
@@ -294,18 +333,28 @@ EOF
 		return 1
 	fi
 
-	local claude_dir vibe_dir rc=0
+	local claude_dir vibe_dir opencode_dir rc=0
 	claude_dir=$(_mem_project_memory_dir "$REPO_ROOT")
 	vibe_dir=$(_vibe_project_memory_dir "$REPO_ROOT")
+	opencode_dir=$(_opencode_project_memory_dir "$REPO_ROOT")
 
 	case "$action" in
 		register)
 			_mem_register_dir "$claude_dir" "$source_dir" || rc=1
 			_mem_register_dir "$vibe_dir" "$source_dir" || rc=1
-			if _vibe_write_loader "$(_vibe_config_dir)" 1; then
+			_mem_register_dir "$opencode_dir" "$source_dir" || rc=1
+			if _write_loader "$(_vibe_config_dir)/AGENTS.md" \
+				"$_vibe_loader_begin" "$_vibe_loader_end" 1 "$(_vibe_config_dir)"; then
 				echo "Loader block in $(_vibe_config_dir)/AGENTS.md"
 			else
 				echo "Error: could not write the loader block into $(_vibe_config_dir)/AGENTS.md" >&2
+				rc=1
+			fi
+			if _write_loader "$(_opencode_config_dir)/AGENTS.md" \
+				"$_opencode_loader_begin" "$_opencode_loader_end" 1 "$(_opencode_config_dir)"; then
+				echo "Loader block in $(_opencode_config_dir)/AGENTS.md"
+			else
+				echo "Error: could not write the loader block into $(_opencode_config_dir)/AGENTS.md" >&2
 				rc=1
 			fi
 			return $rc
@@ -313,8 +362,13 @@ EOF
 		unregister)
 			_mem_unregister_dir "$claude_dir" "$source_dir" || rc=1
 			_mem_unregister_dir "$vibe_dir" "$source_dir" || rc=1
-			_vibe_write_loader "$(_vibe_config_dir)" 0
+			_mem_unregister_dir "$opencode_dir" "$source_dir" || rc=1
+			_write_loader "$(_vibe_config_dir)/AGENTS.md" \
+				"$_vibe_loader_begin" "$_vibe_loader_end" 0 "$(_vibe_config_dir)"
 			echo "Removed prel's loader block from $(_vibe_config_dir)/AGENTS.md"
+			_write_loader "$(_opencode_config_dir)/AGENTS.md" \
+				"$_opencode_loader_begin" "$_opencode_loader_end" 0 "$(_opencode_config_dir)"
+			echo "Removed prel's loader block from $(_opencode_config_dir)/AGENTS.md"
 			return $rc
 			;;
 		status)
@@ -323,12 +377,10 @@ EOF
 			_mem_status_dir "$claude_dir" "$source_dir"
 			echo "vibe memory dir:   $vibe_dir"
 			_mem_status_dir "$vibe_dir" "$source_dir"
-			if [ -f "$(_vibe_config_dir)/AGENTS.md" ] \
-				&& grep -qF "$_vibe_loader_begin" "$(_vibe_config_dir)/AGENTS.md"; then
-				echo "  AGENTS.md: carries prel's loader block"
-			else
-				echo "  AGENTS.md: no prel loader block"
-			fi
+			_mem_status_loader "$(_vibe_config_dir)" "$_vibe_loader_begin"
+			echo "opencode memory dir: $opencode_dir"
+			_mem_status_dir "$opencode_dir" "$source_dir"
+			_mem_status_loader "$(_opencode_config_dir)" "$_opencode_loader_begin"
 			;;
 		*)
 			echo "Error: Unknown action '$action' for init-memory" >&2
